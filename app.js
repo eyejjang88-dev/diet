@@ -30,10 +30,11 @@ const KCAL_PER_KG = 7700; // 체중 1kg ≈ 7,700kcal (흔히 쓰는 근사치)
 const comma = n => Math.round(n).toLocaleString('ko-KR');
 
 /* ---------- 데이터 계층 ---------- */
-const cfg =
-  (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG) ||
-  (typeof firebaseConfig !== 'undefined' && firebaseConfig) ||
-  window.FIREBASE_CONFIG || window.firebaseConfig || null;
+// config.js: 가계부와 같은 파일 (export const firebaseConfig = {...})
+let cfg = null;
+try { const m = await import('./config.js'); cfg = m.firebaseConfig || m.default || null; }
+catch (e) { console.warn('config.js 못 읽음', e); }
+if (!cfg) cfg = window.FIREBASE_CONFIG || null;
 
 let api;
 try { api = cfg && cfg.apiKey ? await firebaseApi(cfg) : demoApi(); }
