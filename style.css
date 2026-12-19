@@ -135,3 +135,47 @@ details summary{cursor:pointer;font-size:13px;margin-top:10px}
 .qchip span{color:var(--muted);font-size:12px}
 .cform button,.btn.sm{white-space:nowrap;flex:0 0 auto}
 .cform input{min-width:0;flex:1}
+.back{border:0;background:#fff;width:44px;height:44px;border-radius:12px;font-size:30px;line-height:1;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08);flex-shrink:0;padding-bottom:4px}
+
+/* v7 — 식단 탭 */
+.daynav{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.daynav b{font-size:16px}
+.daynav button{border:0;background:#eef1ed;width:36px;height:36px;border-radius:10px;font-size:22px;line-height:1;color:var(--ink)}
+.daynav button:disabled{opacity:.3}
+.dsum{display:flex;justify-content:space-between;align-items:flex-end}
+.big2{font-size:34px;font-weight:800;letter-spacing:-.5px}
+.u{font-size:14px;color:var(--muted);margin-left:4px}
+.rest{text-align:right;font-size:14px;line-height:1.4}
+.rest b{font-size:18px;color:var(--acc)}
+.mealseg{margin-bottom:12px}
+.search{display:flex;align-items:center;gap:8px;background:#f1f3f0;border-radius:14px;padding:0 14px}
+.search input{border:0;background:none;padding:14px 0;outline:none}
+.search input:focus{outline:none}
+.rtitle{font-size:13px;color:var(--muted);font-weight:700;margin:14px 0 4px}
+.ritem{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:12px 2px;border-bottom:1px solid var(--line);text-align:left;color:var(--ink);font-family:inherit}
+.ritem:last-child{border-bottom:0}
+.rn{flex:1;min-width:0}
+.rn b{display:block;font-size:16px;font-weight:700}
+.rn small,.fn small{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.rk{font-size:16px;font-weight:800;white-space:nowrap}
+.rk small{font-size:12px;color:var(--muted);font-weight:600;margin-left:2px}
+.plus{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;flex-shrink:0}
+.ritem.ghost .plus{background:#eef1ed;color:var(--ink);font-size:16px}
+.ritem:active{background:#f6f8f5}
+.customf input{margin-top:8px}
+.kin{position:relative}
+.kin span{position:absolute;right:14px;top:50%;transform:translateY(-30%);color:var(--muted);font-size:14px}
+.mealh{display:flex;justify-content:space-between;align-items:baseline;padding:14px 0 6px;border-top:1px solid var(--line)}
+.mealh:first-child{border-top:0;padding-top:0}
+.mealh b{font-size:16px}
+.mealh span{font-size:14px;font-weight:700;color:var(--acc)}
+.frow{display:flex;align-items:center;gap:8px;padding:8px 0}
+.fn{flex:1;min-width:0}
+.fn b{display:block;font-size:15px;font-weight:600;word-break:break-all}
+.step{display:flex;align-items:center;background:#f1f3f0;border-radius:10px}
+.step button{border:0;background:none;width:30px;height:32px;font-size:18px;color:var(--ink)}
+.step em{font-style:normal;font-size:13px;font-weight:700;min-width:44px;text-align:center}
+.fk{font-weight:800;font-size:15px;min-width:40px;text-align:right}
+.fempty{color:#b0b8b2;font-size:14px;padding:4px 0 6px}
+.fchip{border:1px solid transparent;background:#eef1ed;border-radius:20px;padding:9px 13px;font-size:14px;color:#3d4842;font-family:inherit}
+.fchip.on{background:var(--acc2);color:var(--acc);border-color:var(--acc);font-weight:700}

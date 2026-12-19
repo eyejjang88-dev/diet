@@ -21,9 +21,9 @@ const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + f1(Math.abs(n));
 
 const DOSES = [2.5, 5, 7.5, 10, 12.5, 15];
 const SITES = ['배 왼쪽', '배 오른쪽', '허벅지 왼쪽', '허벅지 오른쪽', '팔 왼쪽', '팔 오른쪽'];
-const MEALS = ['아침', '점심', '저녁', '간식', '음료'];
+const MEALS = ['아침', '점심', '저녁', '간식'];
 const FEELS = ['컨디션 좋음', '입맛 없음', '메스꺼움', '속쓰림', '변비', '설사', '두통', '피곤'];
-const SUBS = ['weights', 'shots', 'logs', 'foods', 'water'];
+const SUBS = ['weights', 'shots', 'logs', 'foods', 'water', 'daily'];
 const CUP_ML = 200;
 const ACTS = [[1.2, '거의 안 움직임 (사무직, 운동 X)'], [1.375, '가벼운 활동 (운동 주 1~3회)'], [1.55, '보통 활동 (운동 주 3~5회)'], [1.725, '많은 활동 (운동 주 6~7회)']];
 const KCAL_PER_KG = 7700; // 체중 1kg ≈ 7,700kcal (흔히 쓰는 근사치)
@@ -39,7 +39,7 @@ if (!cfg) cfg = window.FIREBASE_CONFIG || null;
 let api;
 try { api = cfg && cfg.apiKey ? await firebaseApi(cfg) : demoApi(); }
 catch (e) { console.error(e); demoWhy = 'Firebase 연결 실패: ' + (e?.message || e); api = demoApi(); }
-const APP_VER = 'v5';
+const APP_VER = 'v7';
 
 async function firebaseApi(cfg) {
   const B = 'https://www.gstatic.com/firebasejs/10.12.2/';
@@ -92,9 +92,9 @@ function demoApi() {
 }
 
 /* ---------- 상태 ---------- */
-const S = { user: null, users: {}, data: {}, unsubs: [], listened: new Set(), view: null, tab: 'home', ready: false, noKeepUntil: 0, draft: { items: [] } };
+const S = { user: null, users: {}, data: {}, unsubs: [], listened: new Set(), view: null, tab: 'home', ready: false, noKeepUntil: 0, logDate: null, meal: null, q: '', custom: false, results: [] };
 const app = $('#app');
-const empty = () => ({ weights: [], shots: [], logs: [], foods: [], water: [] });
+const empty = () => ({ weights: [], shots: [], logs: [], foods: [], water: [], daily: [] });
 const dataOf = uid => S.data[uid] || empty();
 const myUid = () => S.user.uid;
 
@@ -164,11 +164,12 @@ function header(hideSeg) {
     .sort((a, b) => (a === myUid() ? -1 : b === myUid() ? 1 : 0));
   const seg = hideSeg ? '<h2 style="flex:1;font-size:22px">설정</h2>' :
     `<div class="seg">${ids.map(id => `<button data-act="view:${id}" class="${id === S.view ? 'on' : ''}">${esc(S.users[id].name || '이름 없음')}${id === myUid() ? ' (나)' : ''}</button>`).join('')}</div>`;
-  return `<header class="top">${seg}${api.demo ? '<span class="badge">데모</span>' : ''}</header>`;
+  const back = S.tab !== 'home' ? '<button class="back" data-act="back" aria-label="뒤로">‹</button>' : '';
+  return `<header class="top">${back}${seg}${api.demo ? '<span class="badge">데모</span>' : ''}</header>`;
 }
 
 function nav() {
-  const t = [['home', '🏠', '홈'], ['weight', '⚖️', '체중'], ['shot', '💉', '주사'], ['log', '🍽️', '일지'], ['settings', '⚙️', '설정']];
+  const t = [['home', '🏠', '홈'], ['weight', '⚖️', '체중'], ['shot', '💉', '주사'], ['log', '🍽️', '식단'], ['settings', '⚙️', '설정']];
   return `<nav class="tabs"><div class="in">${t.map(([k, i, l]) => `<button data-act="tab:${k}" class="${S.tab === k ? 'on' : ''}"><i>${i}</i>${l}</button>`).join('')}</div></nav>`;
 }
 
@@ -362,7 +363,7 @@ function weeklyReport(uid) {
   const avgK = kdays.length ? kdays.reduce((a, k) => a + kd[k], 0) / kdays.length : null;
   const wdays = d.water.filter(inW);
   const feels = {};
-  d.logs.filter(inW).forEach(l => (l.feels || []).forEach(f => (feels[f] = (feels[f] || 0) + 1)));
+  d.logs.filter(inW).concat(d.daily.filter(inW)).forEach(l => (l.feels || []).forEach(f => (feels[f] = (feels[f] || 0) + 1)));
   const wt = weightTrend(d.weights);
   const waist = d.weights.filter(x => x.waist);
   return [
@@ -468,83 +469,103 @@ function shotView(uid, mine) {
   return head + form + `<div class="card"><h3>주사 기록 ${shots.length}회</h3>${list}</div>`;
 }
 
-/* ---------- 일지 탭 (먹은 것 + 칼로리) ---------- */
+/* ---------- 식단 탭 ---------- */
+// 음식 1개 = 기록 1개 {date, meal, name, unit, per(1인분 kcal), servings(인분), kcal}
 function allFoods() {
-  const custom = [];
-  Object.keys(S.users).forEach(uid => dataOf(uid).foods.forEach(f => custom.push({ id: f.id, uid, name: f.name, unit: f.unit || '1회', kcal: +f.kcal, custom: true })));
-  const names = new Set(custom.map(f => f.name));
-  return custom.concat(FOODS.filter(([n]) => !names.has(n)).map(([name, unit, kcal]) => ({ name, unit, kcal })));
+  const custom = [], seen = new Set();
+  Object.keys(S.users).forEach(uid => dataOf(uid).foods.forEach(f => {
+    if (seen.has(f.name)) return; seen.add(f.name);
+    custom.push({ id: f.id, uid, name: f.name, unit: f.unit || '', kcal: +f.kcal, custom: true });
+  }));
+  return custom.concat(FOODS.filter(([n]) => !seen.has(n)).map(([name, unit, kcal]) => ({ name, unit, kcal })));
 }
 function recentFoods() {
   const seen = new Set(), out = [];
-  for (const l of dataOf(myUid()).logs) for (const x of (l.items || [])) {
-    if (seen.has(x.name)) continue; seen.add(x.name);
-    out.push({ name: x.name, per: Math.round(x.kcal / (x.qty || 1)) });
-    if (out.length >= 8) return out;
+  for (const l of dataOf(myUid()).logs) {
+    const list = l.name ? [{ name: l.name, unit: l.unit, kcal: +l.per }] : (l.items || []).map(x => ({ name: x.name, unit: '', kcal: Math.round(x.kcal / (x.qty || 1)) }));
+    for (const x of list) {
+      if (!x.name || seen.has(x.name)) continue; seen.add(x.name); out.push(x);
+      if (out.length >= 8) return out;
+    }
   }
   return out;
 }
-const findFood = name => allFoods().find(f => f.name === String(name || '').trim());
+const fmtSrv = n => (Number.isInteger(n) ? n : n.toFixed(1)) + '인분';
+const dayLabel = d => { const n = diffDays(today(), d); const t = parse(d); return `${t.getMonth() + 1}월 ${t.getDate()}일 (${WD[t.getDay()]})` + (n === 0 ? ' · 오늘' : n === 1 ? ' · 어제' : ''); };
+
+function resultsHtml() {
+  const q = S.q.trim();
+  let list, title;
+  if (!q) { list = recentFoods(); title = list.length ? '최근 먹은 것' : '자주 찾는 음식'; if (!list.length) list = allFoods().slice(0, 8); }
+  else { list = allFoods().filter(f => f.name.includes(q) || f.name.replace(/\s/g, '').includes(q.replace(/\s/g, ''))).slice(0, 30); title = `검색 결과 ${list.length}개`; }
+  S.results = list;
+  return `<div class="rtitle">${title}</div>` + list.map((f, i) => `<button type="button" class="ritem" data-act="addfood:${i}">
+      <span class="rn"><b>${esc(f.name)}${f.custom ? ' ⭐' : ''}</b><small>${!f.unit ? '1인분' : f.unit.startsWith('1인분') ? esc(f.unit) : '1인분 = ' + esc(f.unit)}</small></span>
+      <span class="rk">${comma(f.kcal)}<small>kcal</small></span><span class="plus">+</span></button>`).join('')
+    + (q ? `<button type="button" class="ritem ghost" data-act="custom"><span class="rn"><b>“${esc(q)}” 직접 입력하기</b><small>목록에 없으면 칼로리만 넣으면 돼요</small></span><span class="plus">✎</span></button>` : '');
+}
 
 function logView(uid, mine) {
-  const logs = dataOf(uid).logs;
-  const items = S.draft.items;
-  const sum = items.reduce((a, x) => a + x.kcal, 0);
-  const myFoods = dataOf(myUid()).foods;
-  const form = mine ? `<div class="card"><h3>오늘 뭐 먹었어?</h3><form data-form="log">
-    <div class="row">
-      <input data-k="ld" name="date" type="date" value="${today()}" required>
-      <select data-k="lm" name="meal">${MEALS.map(m => `<option ${m === mealNow() ? 'selected' : ''}>${m}</option>`).join('')}</select>
-    </div>
-    ${recentFoods().length ? `<label class="f">최근 먹은 것 (누르면 바로 추가)</label>
-      <div class="chips">${recentFoods().map((x, i) => `<button type="button" class="qchip" data-act="quick:${i}">${esc(x.name)} <span>${comma(x.per)}</span></button>`).join('')}</div>` : ''}
-    <label class="f">음식 검색 (입력하면 목록이 떠요)</label>
-    <input data-k="lfo" name="food" list="foodlist" placeholder="예: 공기밥, 닭가슴살" autocomplete="off">
-    <datalist id="foodlist">${allFoods().map(f => `<option value="${esc(f.name)}">${esc(f.unit)} · ${f.kcal}kcal${f.custom ? ' (내 음식)' : ''}</option>`).join('')}</datalist>
-    <div class="row" style="margin-top:8px">
-      <div><label class="f" style="margin-top:0">양(배수)</label><input data-k="lq" name="fqty" type="number" step="0.5" min="0.5" inputmode="decimal" value="1"></div>
-      <div><label class="f" style="margin-top:0">기준량당 kcal</label><input data-k="lk" name="fkcal" type="number" inputmode="numeric" placeholder="자동/직접"></div>
-    </div>
-    <div class="muted funit" style="margin-top:6px">음식을 고르면 kcal가 자동으로 들어가요</div>
-    <button type="button" class="btn" data-act="additem">+ 음식 추가</button>
-    ${items.length ? `<ul class="list" style="margin-top:8px">${items.map((x, i) => `<li><span class="m">${esc(x.name)} <span class="s">×${x.qty}</span></span><b>${comma(x.kcal)}</b><span class="s">kcal</span><button type="button" class="x" data-act="delitem:${i}">×</button></li>`).join('')}</ul>
-      <div style="text-align:right;font-weight:800;margin-top:4px">합계 ${comma(sum)} kcal</div>` : ''}
-    <label class="f">컨디션(여러 개 선택)</label>
-    <div class="chips">${FEELS.map(x => `<label><input data-k="lf:${x}" type="checkbox" name="feel" value="${x}"><span>${x}</span></label>`).join('')}</div>
-    <label class="f">메모(선택)</label><input data-k="lme" name="memo" placeholder="예: 반만 먹어도 배부름">
-    <button class="btn primary">저장</button></form>
-    <p class="muted" style="margin:10px 0 0">기본 목록 칼로리는 일반적인 1회 제공량 기준 대략적인 참고값이에요. 정확한 값은 포장지 영양성분표를 "내 음식"으로 등록해서 쓰세요.</p></div>
-  <details class="card" data-k="fdet"><summary style="font-weight:700">⭐ 내 음식 등록 (포장지 칼로리)</summary>
-    <form data-form="food" style="margin-top:10px">
-      <input data-k="fn" name="name" placeholder="음식 이름 (예: 허닭 소스닭가슴살)" required>
-      <div class="row" style="margin-top:8px">
-        <input data-k="fu" name="unit" placeholder="기준량 (예: 1팩 100g)">
-        <input data-k="fk" name="kcal" type="number" inputmode="numeric" placeholder="kcal" required>
-      </div>
-      <button class="btn primary">등록</button></form>
-    ${myFoods.length ? `<ul class="list" style="margin-top:8px">${myFoods.map(f => `<li><span class="m">${esc(f.name)} <span class="s">${esc(f.unit || '')}</span></span><b>${comma(+f.kcal)}</b><span class="s">kcal</span><button class="x" data-act="del:foods:${f.id}">×</button></li>`).join('')}</ul>` : ''}
-  </details>` : '';
-  const groups = {};
-  logs.forEach(l => (groups[l.date] ??= []).push(l));
-  const dates = Object.keys(groups).sort().reverse();
-  const list = dates.length ? dates.map(dt => {
-    const total = groups[dt].reduce((a, l) => a + (+l.kcal || 0), 0);
-    return `<div class="dayh">${fmtDate(dt)}${total ? ` <span style="float:right">${comma(total)} kcal</span>` : ''}</div><ul class="list">${groups[dt]
-    .sort((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal) || (a.createdAt || 0) - (b.createdAt || 0))
-    .map(l => `<li><span class="m"><span class="tag meal">${esc(l.meal)}</span>${l.kcal != null ? ` <b style="font-size:15px">${comma(+l.kcal)}kcal</b>` : ''}
-      ${(l.items || []).length ? `<br><span class="s">${l.items.map(x => `${esc(x.name)}${x.qty != 1 ? ' ×' + x.qty : ''} ${comma(x.kcal)}`).join(' · ')}</span>` : ''}
-      ${l.text ? `<br>${esc(l.text)}` : ''}
-      ${(l.feels || []).length ? `<br>${l.feels.map(f => `<span class="tag">${esc(f)}</span>`).join('')}` : ''}
-      ${l.memo ? `<br><span class="s">${esc(l.memo)}</span>` : ''}</span>
-      ${mine ? `<button class="x" data-act="del:logs:${l.id}" aria-label="삭제">×</button>` : ''}</li>`).join('')}</ul>`;
-  }).join('') : '<p class="empty">아직 기록이 없어요</p>';
-  return form + `<div class="card"><h3>일지</h3>${list}</div>`;
+  const date = S.logDate || today();
+  const meal = S.meal || mealNow();
+  const p = S.users[uid];
+  const logs = dataOf(uid).logs.filter(l => l.date === date);
+  const total = logs.reduce((a, l) => a + (+l.kcal || 0), 0);
+  const T = tdeeOf(p);
+  const daily = dataOf(uid).daily.find(d => d.date === date) || {};
+
+  // ① 날짜 + 합계
+  const top = `<div class="card daycard">
+    <div class="daynav"><button data-act="day:-1">‹</button><b>${dayLabel(date)}</b><button data-act="day:1" ${date >= today() ? 'disabled' : ''}>›</button></div>
+    <div class="dsum"><div><span class="big2">${comma(total)}</span><span class="u">kcal 먹음</span></div>
+      ${T ? `<div class="rest">${total <= T ? `<b>${comma(T - total)}</b> 남음` : `<b class="up">${comma(total - T)}</b> 초과`}<br><span class="muted">유지 ${comma(T)}</span></div>` : ''}</div>
+    ${T ? `<div class="bar"><i style="width:${Math.min(100, (total / T) * 100)}%"></i></div>` : '<p class="muted" style="margin:6px 0 0">설정에서 기초대사량을 넣으면 남은 칼로리가 보여요</p>'}
+  </div>`;
+
+  // ② 음식 추가 (검색 → + 한 번)
+  const add = mine ? `<div class="card">
+    <div class="seg mealseg">${MEALS.map(m => `<button data-act="meal:${m}" class="${m === meal ? 'on' : ''}">${m}</button>`).join('')}</div>
+    <div class="search"><span>🔍</span><input data-k="q" name="q" placeholder="${meal}에 먹은 음식 검색" autocomplete="off" value="${esc(S.q)}"></div>
+    ${S.custom ? `<form data-form="custom" class="customf">
+        <div class="rtitle">직접 입력</div>
+        <input data-k="cn" name="name" value="${esc(S.q.trim())}" placeholder="음식 이름" required>
+        <div class="kin"><input data-k="ck" name="kcal" type="number" inputmode="numeric" placeholder="1인분 칼로리" required><span>kcal</span></div>
+        <p class="muted" style="margin:6px 0 0">포장지 영양성분표의 칼로리를 넣으면 정확해요. 다음부터는 검색에 ⭐로 떠요.</p>
+        <div class="row"><button type="button" class="btn" data-act="customoff">취소</button><button class="btn primary">${meal}에 추가</button></div>
+      </form>` : `<div id="results">${resultsHtml()}</div>`}
+  </div>` : '';
+
+  // ③ 끼니별 기록
+  const byMeal = m => logs.filter(l => (MEALS.includes(l.meal) ? l.meal : '간식') === m)
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const meals = `<div class="card">${MEALS.map(m => {
+    const list = byMeal(m), sum = list.reduce((a, l) => a + (+l.kcal || 0), 0);
+    return `<div class="mealh"><b>${m}</b><span>${list.length ? comma(sum) + ' kcal' : ''}</span></div>` + (list.length ? list.map(l => l.name ? `
+      <div class="frow"><span class="fn"><b>${esc(l.name)}</b><small>1인분 ${comma(+l.per)}kcal</small></span>
+        ${mine ? `<span class="step"><button data-act="srv:${l.id}:-1">−</button><em>${fmtSrv(+l.servings || 1)}</em><button data-act="srv:${l.id}:1">+</button></span>` : ''}
+        <span class="fk">${comma(+l.kcal)}</span>${mine ? `<button class="x" data-act="rm:${l.id}">×</button>` : ''}</div>` : `
+      <div class="frow"><span class="fn"><b>${(l.items || []).map(x => esc(x.name)).join(', ') || esc(l.text || '기록')}</b><small>이전 방식 기록</small></span>
+        <span class="fk">${l.kcal != null ? comma(+l.kcal) : ''}</span>${mine ? `<button class="x" data-act="rm:${l.id}">×</button>` : ''}</div>`).join('')
+      : `<div class="fempty">${mine ? '위에서 검색해서 추가' : '기록 없음'}</div>`);
+  }).join('')}</div>`;
+
+  // ④ 컨디션 — 누르면 바로 저장
+  const feels = daily.feels || [];
+  const cond = `<div class="card"><h3>오늘 컨디션</h3>
+    <div class="chips">${FEELS.map(f => `<button type="button" class="fchip ${feels.includes(f) ? 'on' : ''}" ${mine ? `data-act="feel:${f}"` : 'disabled'}>${f}</button>`).join('')}</div>
+    ${mine ? `<form data-form="daymemo" class="row" style="margin-top:10px"><input data-k="dm" name="memo" placeholder="메모 (예: 반만 먹어도 배부름)" value="${esc(daily.memo || '')}"><button class="btn sm">저장</button></form>`
+      : daily.memo ? `<p style="margin:10px 0 0">${esc(daily.memo)}</p>` : ''}
+  </div>`;
+
+  return top + add + meals + cond;
 }
 
 /* ---------- 설정 탭 ---------- */
 function settingsView() {
   const p = S.users[myUid()];
+  const myFoods = dataOf(myUid()).foods;
   return `<form data-form="profile" class="card"><h3>내 정보</h3>${profileFields(p)}<button class="btn primary">저장</button></form>
+  <div class="card"><h3>⭐ 직접 입력한 음식</h3>${myFoods.length ? `<ul class="list">${myFoods.map(f => `<li><span class="m">${esc(f.name)}</span><b>${comma(+f.kcal)}</b><span class="s">kcal</span><button class="x" data-act="del:foods:${f.id}">×</button></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">식단에서 "직접 입력하기"로 추가한 음식이 여기 모여요</p>'}</div>
   <div class="card"><h3>계정</h3>
     <div style="font-size:15px">${esc(S.user.email)}</div>
     <div class="muted" style="margin-top:4px">${api.demo ? '데모 모드 — 이 기기에만 저장' : '연결됨 — 둘이 실시간 공유 중'}</div>
@@ -602,29 +623,18 @@ const H = {
     if (+S.users[myUid()].dose !== dose) await api.saveProfile(myUid(), { dose });
     toast(`주사 기록 완료 · 다음은 ${fmtDate(addDays(date, 7))}`);
   },
-  async log(fd, f) {
-    const date = fd.get('date'), meal = fd.get('meal'),
-      feels = fd.getAll('feel'), memo = String(fd.get('memo') || '').trim();
-    // 추가 안 누르고 입력만 해 둔 음식도 같이 저장
-    const pending = String(fd.get('food') || '').trim();
-    if (pending) { if (!addPending(f)) return; }
-    const items = S.draft.items.slice();
-    if (!items.length && !feels.length && !memo) return toast('음식이나 컨디션을 넣어 주세요');
-    const data = { date, meal, items, feels, memo, text: '' };
-    if (items.length) data.kcal = items.reduce((a, x) => a + x.kcal, 0);
-    S.draft.items = [];
-    f.reset(); fresh();
-    await api.add(myUid(), 'logs', data);
-    toast(items.length ? `저장 · ${comma(data.kcal)}kcal` : '일지 저장');
+  async custom(fd) {
+    const name = String(fd.get('name') || '').trim(), kcal = num(fd.get('kcal'));
+    if (!name || kcal == null || kcal < 0 || kcal > 5000) return toast('이름과 칼로리를 확인해 주세요');
+    const uid = myUid();
+    if (!dataOf(uid).foods.some(x => x.name === name)) await api.add(uid, 'foods', { name, unit: '', kcal: Math.round(kcal) });
+    await addFood({ name, unit: '', kcal: Math.round(kcal) });
+    S.custom = false; S.q = ''; fresh(); render();
   },
-  async food(fd, f) {
-    const name = String(fd.get('name') || '').trim(), unit = String(fd.get('unit') || '').trim(), kcal = num(fd.get('kcal'));
-    if (!name || kcal == null || kcal < 0) return toast('이름과 kcal를 확인해 주세요');
-    f.reset();
-    const ex = dataOf(myUid()).foods.find(x => x.name === name);
-    if (ex) await api.update(myUid(), 'foods', ex.id, { unit, kcal });
-    else await api.add(myUid(), 'foods', { name, unit, kcal });
-    toast(`"${name}" 등록 · 일지 음식 목록에 떠요`);
+  async daymemo(fd) {
+    const date = S.logDate || today();
+    await api.set(myUid(), 'daily', date, { date, memo: String(fd.get('memo') || '').trim() });
+    toast('메모 저장');
   },
 };
 
@@ -638,14 +648,11 @@ app.addEventListener('submit', async e => {
   finally { if (btn && btn.isConnected) btn.disabled = false; }
 });
 
-// 음식 입력칸 → 추가 목록으로
-function addPending(f) {
-  const name = f.food.value.trim(), qty = num(f.fqty.value) || 1, per = num(f.fkcal.value);
-  if (!name) { toast('음식 이름을 넣어 주세요'); return false; }
-  if (per == null || per < 0) { toast('kcal를 넣어 주세요 (목록에 없는 음식은 직접 입력)'); return false; }
-  S.draft.items.push({ name, qty, kcal: Math.round(per * qty) });
-  f.food.value = ''; f.fqty.value = '1'; f.fkcal.value = '';
-  return true;
+// 음식 1인분 바로 기록
+async function addFood(f) {
+  const date = S.logDate || today(), meal = S.meal || mealNow();
+  await api.add(myUid(), 'logs', { date, meal, name: f.name, unit: f.unit || '', per: f.kcal, servings: 1, kcal: f.kcal });
+  toast(`${meal}에 ${f.name} 추가 · ${comma(f.kcal)}kcal`);
 }
 
 // 깜빡했을 때 계산 결과
@@ -663,26 +670,38 @@ function updateMissed(el) {
 app.addEventListener('input', e => {
   const el = e.target;
   if (el.name === 'missed') updateMissed(el);
-  if (el.name === 'food') {
-    const f = findFood(el.value), hint = el.form.querySelector('.funit');
-    if (f) { el.form.fkcal.value = f.kcal; hint.textContent = `${f.unit} 기준 ${f.kcal}kcal${f.custom ? ' (내 음식)' : ' (참고값)'}`; }
-    else hint.textContent = '목록에 없으면 kcal를 직접 넣어 주세요';
-  }
+  if (el.name === 'q') { S.q = el.value; const r = $('#results'); if (r) r.innerHTML = resultsHtml(); }
 });
 
 app.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const [act, a1, a2] = b.dataset.act.split(':');
-  if (act === 'additem') { if (addPending(b.closest('form'))) { S.noKeepUntil = 0; render(); } return; }
-  if (act === 'quick') { const x = recentFoods()[+a1]; if (x) { S.draft.items.push({ name: x.name, qty: 1, kcal: x.per }); S.noKeepUntil = 0; render(); toast(`${x.name} 추가`); } return; }
+  if (act === 'addfood') { const f = S.results[+a1]; if (f) { try { await addFood(f); } catch (er) { toast(errMsg(er)); } } return; }
+  if (act === 'custom') { S.custom = true; render(); $('[name=kcal]')?.focus(); return; }
+  if (act === 'customoff') { S.custom = false; render(); return; }
+  if (act === 'meal') { S.meal = a1; render(); return; }
+  if (act === 'day') { const d = addDays(S.logDate || today(), +a1); if (d <= today()) { S.logDate = d; fresh(50); render(); } return; }
+  if (act === 'srv') {
+    const l = dataOf(myUid()).logs.find(x => x.id === a1); if (!l) return;
+    const n = Math.max(0.5, Math.min(10, (+l.servings || 1) + 0.5 * +a2));
+    try { await api.update(myUid(), 'logs', l.id, { servings: n, kcal: Math.round(+l.per * n) }); } catch (er) { toast(errMsg(er)); }
+    return;
+  }
+  if (act === 'rm') { try { await api.remove(myUid(), 'logs', a1); toast('삭제했어요'); } catch (er) { toast(errMsg(er)); } return; }
+  if (act === 'feel') {
+    const date = S.logDate || today(), cur = dataOf(myUid()).daily.find(d => d.date === date)?.feels || [];
+    const feels = cur.includes(a1) ? cur.filter(x => x !== a1) : [...cur, a1];
+    try { await api.set(myUid(), 'daily', date, { date, feels }); } catch (er) { toast(errMsg(er)); }
+    return;
+  }
   if (act === 'water') {
     const n = Math.max(0, waterOf(myUid(), today()) + +a1);
     try { await api.set(myUid(), 'water', today(), { date: today(), cups: n }); } catch (er) { toast(errMsg(er)); }
     return;
   }
   if (act === 'report') { const ok = await copyText(weeklyReport(a1)); toast(ok ? '주간 리포트를 복사했어요' : '복사가 안 됐어요'); return; }
-  if (act === 'delitem') { S.draft.items.splice(+a1, 1); S.noKeepUntil = 0; render(); return; }
-  if (act === 'tab') { S.tab = a1; fresh(50); render(); scrollTo(0, 0); }
+  if (act === 'tab') { goTab(a1); }
+  else if (act === 'back') { if (history.state?.tab && history.state.tab !== 'home') history.back(); else goTab('home', true); }
   else if (act === 'view') { S.view = a1; if (S.tab === 'settings') S.tab = 'home'; fresh(50); render(); }
   else if (act === 'del') {
     if (!confirm('이 기록을 지울까요?')) return;
@@ -690,6 +709,15 @@ app.addEventListener('click', async e => {
   }
   else if (act === 'logout') { if (confirm('로그아웃할까요?')) api.logout(); }
 });
+
+/* ---------- 뒤로 가기 (화면 버튼 + 브라우저/폰 뒤로 가기) ---------- */
+function goTab(t, replace) {
+  if (S.tab === t) return;
+  S.tab = t; fresh(50); render(); scrollTo(0, 0);
+  if (replace) history.replaceState({ tab: t }, ''); else history.pushState({ tab: t }, '');
+}
+history.replaceState({ tab: 'home' }, '');
+addEventListener('popstate', e => { S.tab = e.state?.tab || 'home'; fresh(50); render(); scrollTo(0, 0); });
 
 /* ---------- 알림 ---------- */
 let tt;
