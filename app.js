@@ -31,14 +31,15 @@ const comma = n => Math.round(n).toLocaleString('ko-KR');
 
 /* ---------- 데이터 계층 ---------- */
 // config.js: 가계부와 같은 파일 (export const firebaseConfig = {...})
-let cfg = null;
-try { const m = await import('./config.js'); cfg = m.firebaseConfig || m.default || null; }
-catch (e) { console.warn('config.js 못 읽음', e); }
+let cfg = null, demoWhy = '';
+try { const m = await import('./config.js?v=' + Date.now()); cfg = m.firebaseConfig || m.default || null; if (!cfg) demoWhy = 'config.js 안에 firebaseConfig가 없어요'; }
+catch (e) { demoWhy = 'config.js를 못 읽었어요: ' + (e?.message || e); }
 if (!cfg) cfg = window.FIREBASE_CONFIG || null;
 
 let api;
 try { api = cfg && cfg.apiKey ? await firebaseApi(cfg) : demoApi(); }
-catch (e) { console.error(e); api = demoApi(); }
+catch (e) { console.error(e); demoWhy = 'Firebase 연결 실패: ' + (e?.message || e); api = demoApi(); }
+const APP_VER = 'v5';
 
 async function firebaseApi(cfg) {
   const B = 'https://www.gstatic.com/firebasejs/10.12.2/';
@@ -181,7 +182,8 @@ function loginView() {
       <input data-k="lp" name="pw" type="password" placeholder="비밀번호" autocomplete="current-password" ${api.demo ? '' : 'required'}>
       <button class="btn primary">로그인</button>
     </form>
-    ${api.demo ? '<p class="demo">config.js를 못 찾아서 데모 모드로 열렸어요. 기록은 이 기기에만 저장되고 공유되지 않아요. 아무 값이나 넣고 로그인해 보세요.</p>' : ''}
+    ${api.demo ? `<p class="demo">데모 모드 (기록이 이 기기에만 저장돼요)<br><b>원인:</b> ${esc(demoWhy || '알 수 없음')}</p>` : ''}
+    <p class="muted" style="text-align:center;margin-top:14px">${APP_VER}</p>
   </div>`;
 }
 
