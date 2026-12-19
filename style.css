@@ -105,3 +105,33 @@ nav.tabs button.on{color:var(--acc)}
 .pv{font-size:15px;line-height:1.7}
 details.card summary{cursor:pointer;list-style:none}
 details.card summary::-webkit-details-marker{display:none}
+
+/* v3 — 가독성 정리 */
+.card h3{font-size:16px;color:var(--ink);font-weight:800;margin-bottom:12px}
+.hrow{display:flex;justify-content:space-between;align-items:flex-end}
+.goalbox{text-align:right;font-size:14px;color:var(--muted);line-height:1.4}
+.goalbox b{font-size:24px;color:var(--acc)}
+.mini{display:grid;grid-template-columns:repeat(3,1fr);margin-top:14px;border-top:1px solid var(--line);padding-top:12px;text-align:center}
+.mini div+div{border-left:1px solid var(--line)}
+.mini b{display:block;font-size:18px}
+.mini span{font-size:12px;color:var(--muted)}
+.chk{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line);min-height:56px}
+.chk:first-of-type{border-top:0;padding-top:0}
+.ci{font-size:20px;width:26px;text-align:center}
+.cl{width:34px;font-size:14px;color:var(--muted);font-weight:700}
+.cform{display:flex;gap:8px;flex:1}
+.cform input{padding:10px}
+.rb{width:40px;height:40px;border-radius:12px;border:0;background:#eef1ed;font-size:22px;font-weight:700;color:var(--ink);flex-shrink:0}
+.rb.on{background:var(--acc);color:#fff}
+.dday.sm{min-width:auto;height:auto;padding:6px 10px;border-radius:10px;font-size:14px;flex-shrink:0}
+.bar.thin{height:6px;margin:6px 0 0}
+.pl{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:15px}
+.pl:first-of-type{border-top:0;padding-top:0}
+.pl>span:first-child{font-weight:700;flex-shrink:0}
+.pl>span:last-child{text-align:right}
+.note{background:var(--warn2);color:#9a5a17;font-size:13px;padding:9px 11px;border-radius:10px;margin:8px 0 0}
+details summary{cursor:pointer;font-size:13px;margin-top:10px}
+.qchip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:8px 12px;font-size:14px;color:var(--ink)}
+.qchip span{color:var(--muted);font-size:12px}
+.cform button,.btn.sm{white-space:nowrap;flex:0 0 auto}
+.cform input{min-width:0;flex:1}

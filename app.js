@@ -1,4 +1,4 @@
-// 우리 다이어트 — 둘이 같이 보는 체중·주사·일지 앱
+// 콩이's — 둘이 같이 보는 체중·주사·식단 앱
 // Firebase(가계부와 같은 프로젝트) 이메일 로그인 + Firestore 실시간 공유
 // config.js가 없으면 이 기기에만 저장되는 "데모 모드"로 동작
 
@@ -23,7 +23,8 @@ const DOSES = [2.5, 5, 7.5, 10, 12.5, 15];
 const SITES = ['배 왼쪽', '배 오른쪽', '허벅지 왼쪽', '허벅지 오른쪽', '팔 왼쪽', '팔 오른쪽'];
 const MEALS = ['아침', '점심', '저녁', '간식', '음료'];
 const FEELS = ['컨디션 좋음', '입맛 없음', '메스꺼움', '속쓰림', '변비', '설사', '두통', '피곤'];
-const SUBS = ['weights', 'shots', 'logs', 'foods'];
+const SUBS = ['weights', 'shots', 'logs', 'foods', 'water'];
+const CUP_ML = 200;
 const ACTS = [[1.2, '거의 안 움직임 (사무직, 운동 X)'], [1.375, '가벼운 활동 (운동 주 1~3회)'], [1.55, '보통 활동 (운동 주 3~5회)'], [1.725, '많은 활동 (운동 주 6~7회)']];
 const KCAL_PER_KG = 7700; // 체중 1kg ≈ 7,700kcal (흔히 쓰는 근사치)
 const comma = n => Math.round(n).toLocaleString('ko-KR');
@@ -59,6 +60,7 @@ async function firebaseApi(cfg) {
       s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), fail),
     add: (uid, sub, data) => F.addDoc(F.collection(db, 'diet_users', uid, sub), { ...data, createdAt: Date.now() }),
     update: (uid, sub, id, data) => F.updateDoc(F.doc(db, 'diet_users', uid, sub, id), data),
+    set: (uid, sub, id, data) => F.setDoc(F.doc(db, 'diet_users', uid, sub, id), data, { merge: true }),
     remove: (uid, sub, id) => F.deleteDoc(F.doc(db, 'diet_users', uid, sub, id)),
   };
 }
@@ -82,6 +84,7 @@ function demoApi() {
     listen: (uid, sub, cb) => watch(() => cb(Object.entries(coll(uid, sub)).map(([id, v]) => ({ id, ...v })))),
     add: async (uid, sub, data) => { coll(uid, sub)[Math.random().toString(36).slice(2)] = { ...data, createdAt: Date.now() }; save(); },
     update: async (uid, sub, id, data) => { Object.assign(coll(uid, sub)[id], data); save(); },
+    set: async (uid, sub, id, data) => { coll(uid, sub)[id] = { ...(coll(uid, sub)[id] || {}), ...data }; save(); },
     remove: async (uid, sub, id) => { delete coll(uid, sub)[id]; save(); },
   };
 }
@@ -89,7 +92,7 @@ function demoApi() {
 /* ---------- 상태 ---------- */
 const S = { user: null, users: {}, data: {}, unsubs: [], listened: new Set(), view: null, tab: 'home', ready: false, noKeepUntil: 0, draft: { items: [] } };
 const app = $('#app');
-const empty = () => ({ weights: [], shots: [], logs: [], foods: [] });
+const empty = () => ({ weights: [], shots: [], logs: [], foods: [], water: [] });
 const dataOf = uid => S.data[uid] || empty();
 const myUid = () => S.user.uid;
 
@@ -170,7 +173,7 @@ function nav() {
 /* ---------- 로그인 / 처음 설정 ---------- */
 function loginView() {
   return `<div class="login">
-    <div class="logo">🥗</div><h1>우리 다이어트</h1>
+    <div class="logo">💚</div><h1>콩이's</h1>
     <p class="sub">${api.demo ? '데모 모드' : '가계부랑 같은 계정으로 로그인'}</p>
     <form data-form="login">
       <input data-k="le" name="email" type="email" placeholder="이메일" autocomplete="username" ${api.demo ? '' : 'required'}>
@@ -284,74 +287,100 @@ function shotBadge(plan) {
 }
 
 /* ---------- 홈 ---------- */
+const waterOf = (uid, date) => +(dataOf(uid).water.find(w => w.date === date)?.cups || 0);
+function mealNow() { const h = new Date().getHours(); return h < 10 ? '아침' : h < 15 ? '점심' : h < 21 ? '저녁' : '간식'; }
+
 function homeView(uid, mine) {
   const s = summary(uid);
   const reached = s.remain <= 0;
-  const weekStr = s.week == null ? '—' : `<span class="${s.week < 0 ? 'down' : s.week > 0 ? 'up' : ''}">${signed(s.week)}</span>`;
-  const avg = s.days >= 8 ? s.lost / ((s.days - 1) / 7) : null;
-
-  let shot = '';
-  if (+s.p.dose > 0 || s.last) {
-    const b = shotBadge(s.plan);
-    shot = `<div class="card"><h3>💉 다음 주사</h3><div class="shot">
-      <div class="dday ${b.cls}">${b.txt}</div>
-      <div class="info">${b.line}<br>
-      ${f1(+s.p.dose || +s.last?.dose || 0)} mg${s.last ? ` · 지난번 ${esc(s.last.site || '')}` : ''}<br>
-      <span class="muted">다음 추천 부위: ${esc(s.sugSite)}</span></div></div>
-      ${mine ? '<button class="btn sm" style="margin-top:12px" data-act="tab:shot">주사 기록하기 →</button>' : ''}</div>`;
-  }
-
-  const T = tdeeOf(s.p), kd = kcalByDay(uid), todayK = kd[today()] || 0;
-  const kcal = `<div class="card"><h3>🍽️ 오늘 섭취</h3>
-    <div class="row" style="text-align:center">
-      <div><div class="big">${comma(todayK)}</div><div class="muted">섭취 kcal</div></div>
-      <div><div class="big">${T ? comma(T) : '—'}</div><div class="muted">유지(추정)</div></div>
-      <div><div class="big ${T && todayK < T ? 'down' : T ? 'up' : ''}">${T ? (todayK - T > 0 ? '+' : '−') + comma(Math.abs(todayK - T)) : '—'}</div><div class="muted">차이</div></div>
-    </div>
-    <p class="muted" style="margin:10px 0 0">${T ? `유지 칼로리 = 기초대사량 ${comma(+s.p.bmr)} × 활동량 ${+s.p.activity || 1.2}` : '설정에서 기초대사량을 넣으면 유지 칼로리가 계산돼요'}</p>
-    ${mine ? '<button class="btn sm" style="margin-top:12px" data-act="tab:log">먹은 것 입력 →</button>' : ''}</div>`;
-
+  const T = tdeeOf(s.p), todayK = kcalByDay(uid)[today()] || 0;
+  const cups = waterOf(uid, today());
+  const todayW = s.d.weights.find(w => w.date === today());
   const wt = weightTrend(s.d.weights), ct = calorieTrend(uid, s.p);
-  const after4 = pw => f1(s.cur + pw * 4);
-  const lowNote = ct.avg != null && +s.p.bmr && ct.avg < +s.p.bmr
-    ? `<p class="muted" style="margin:8px 0 0">※ 최근 평균 섭취(${comma(ct.avg)})가 기초대사량(${comma(+s.p.bmr)})보다 낮아요.</p>` : '';
-  const pred = `<div class="card"><h3>📈 예측 (추정)</h3>
-    <div class="ph">① 체중 추세 기준</div>
-    ${wt.need ? `<p class="muted" style="margin:0">${wt.need}</p>` : `<div class="pv">
-      최근 ${wt.span}일, 기록 ${wt.n}개 → <b class="${wt.perWeek < 0 ? 'down' : 'up'}">주 ${signed(wt.perWeek)}kg</b><br>
-      4주 뒤 예상: <b>${after4(wt.perWeek)}kg</b><br>목표 ${f1(s.goal)}kg 도달: <b>${eta(s.remain, wt.perWeek)}</b></div>`}
-    <div class="ph" style="margin-top:14px">② 칼로리 기준</div>
-    ${ct.need ? `<p class="muted" style="margin:0">${ct.need}</p>` : `<div class="pv">
-      평균 섭취 ${comma(ct.avg)} / 유지 ${comma(ct.T)}kcal (${ct.n}일) → 하루 ${ct.deficit >= 0 ? '−' : '+'}${comma(Math.abs(ct.deficit))}kcal<br>
-      → <b class="${ct.perWeek < 0 ? 'down' : 'up'}">주 ${signed(ct.perWeek)}kg</b> · 4주 뒤 예상 <b>${after4(ct.perWeek)}kg</b><br>
-      목표 도달: <b>${eta(s.remain, ct.perWeek)}</b></div>${lowNote}`}
-    <p class="muted" style="margin:12px 0 0">계산 방법: ① 최근 4주 체중의 직선 추세 ② (유지 − 섭취) × 7 ÷ 7,700kcal(체중 1kg 근사치). 둘 다 추정이고, 감량이 진행될수록 실제 속도는 보통 느려져요.</p></div>`;
+  const cls = n => (n < 0 ? 'down' : n > 0 ? 'up' : '');
 
-  const quick = mine ? `<div class="card"><h3>⚖️ 오늘 체중</h3>
-    <form data-form="weight" class="row">
-      <input type="hidden" name="date" value="${today()}">
-      <input data-k="hq" name="kg" type="number" step="0.1" inputmode="decimal" placeholder="${f1(s.cur)}" required>
-      <button class="btn primary sm" style="flex:0 0 auto;padding:13px 18px">저장</button>
-    </form></div>` : '';
-
-  return `
-  <div class="card hero">
-    <div class="muted">${esc(s.p.name)} · ${s.days}일째</div>
-    <div class="now">${f1(s.cur)}<small>kg</small></div>
-    <div class="left">${reached ? '<b>🎉 목표 달성!</b>' : `목표 ${f1(s.goal)}kg까지 <b>${f1(s.remain)}kg</b>`}</div>
+  // ① 진행 상황
+  const hero = `<div class="card hero">
+    <div class="hrow"><div><div class="muted">${esc(s.p.name)} · ${s.days}일째</div>
+      <div class="now">${f1(s.cur)}<small>kg</small></div></div>
+      <div class="goalbox">${reached ? '<b>🎉 목표 달성</b>' : `목표까지<br><b>${f1(s.remain)}kg</b>`}</div></div>
     <div class="bar"><i style="width:${s.pct.toFixed(1)}%"></i></div>
     <div class="barl"><span>시작 ${f1(s.start)}</span><span>${Math.round(s.pct)}%</span><span>목표 ${f1(s.goal)}</span></div>
-  </div>
-  <div class="stats">
-    <div class="stat"><div class="v ${s.lost > 0 ? 'down' : s.lost < 0 ? 'up' : ''}">${signed(-s.lost)}</div><div class="l">시작 대비(kg)</div></div>
-    <div class="stat"><div class="v">${weekStr}</div><div class="l">최근 1주(kg)</div></div>
-    <div class="stat"><div class="v">${s.bmi ? f1(s.bmi) : avg != null ? signed(-avg) : '—'}</div><div class="l">${s.bmi ? 'BMI' : '주 평균(kg)'}</div></div>
-  </div>
-  ${quick}
-  ${shot}
-  ${kcal}
-  ${pred}
-  <div class="card"><h3>📉 체중 그래프</h3>${chart(s.d.weights, s.goal)}</div>`;
+    <div class="mini">
+      <div><b class="${cls(-s.lost)}">${signed(-s.lost)}</b><span>시작 대비</span></div>
+      <div><b class="${s.week == null ? '' : cls(s.week)}">${s.week == null ? '—' : signed(s.week)}</b><span>최근 1주</span></div>
+      <div><b>${s.bmi ? f1(s.bmi) : '—'}</b><span>BMI</span></div>
+    </div></div>`;
+
+  // ② 오늘 체크
+  const kpct = T ? Math.min(100, (todayK / T) * 100) : 0;
+  const plan = s.plan, b = shotBadge(plan);
+  const today_ = `<div class="card"><h3>오늘 체크</h3>
+    <div class="chk"><span class="ci">⚖️</span><span class="cl">체중</span>
+      ${mine ? `<form data-form="weight" class="cform"><input type="hidden" name="date" value="${today()}">
+        <input data-k="hq" name="kg" type="number" step="0.1" inputmode="decimal" placeholder="${todayW ? f1(+todayW.kg) : f1(s.cur)}">
+        <button class="btn primary sm">${todayW ? '수정' : '저장'}</button></form>`
+        : `<b>${todayW ? f1(+todayW.kg) + 'kg' : '아직 없음'}</b>`}</div>
+    <div class="chk"><span class="ci">💧</span><span class="cl">물</span>
+      <b style="flex:1">${cups}잔 <span class="s">(${comma(cups * CUP_ML)}ml)</span></b>
+      ${mine ? `<button class="rb" data-act="water:-1">−</button><button class="rb on" data-act="water:1">+</button>` : ''}</div>
+    <div class="chk"><span class="ci">🍽️</span><span class="cl">섭취</span>
+      <div style="flex:1"><b>${comma(todayK)}</b>${T ? ` <span class="s">/ 유지 ${comma(T)}kcal</span><div class="bar thin"><i style="width:${kpct}%"></i></div>` : ' <span class="s">kcal</span>'}</div>
+      ${mine ? '<button class="rb" data-act="tab:log">+</button>' : ''}</div>
+    ${(+s.p.dose > 0 || s.last) ? `<div class="chk" ${mine ? 'data-act="tab:shot"' : ''}><span class="ci">💉</span><span class="cl">주사</span>
+      <div style="flex:1;font-size:15px">${b.line}</div><span class="dday sm ${b.cls}">${b.txt.replace('<br>', ' ')}</span></div>` : ''}
+  </div>`;
+
+  // ③ 예측 — 한 줄 요약 + 펼치면 근거
+  const line = (t, pw, need) => need ? `<div class="pl"><span>${t}</span><span class="muted">${need}</span></div>`
+    : `<div class="pl"><span>${t}</span><span><b class="${cls(pw)}">주 ${signed(pw)}kg</b> · ${eta(s.remain, pw).replace(/ 쯤 /, ' ')}</span></div>`;
+  const lowNote = ct.avg != null && +s.p.bmr && ct.avg < +s.p.bmr ? `<p class="note">최근 평균 섭취(${comma(ct.avg)})가 기초대사량(${comma(+s.p.bmr)})보다 낮아요.</p>` : '';
+  const pred = `<div class="card"><h3>목표 도달 예측 <span class="muted" style="font-weight:400">· 추정</span></h3>
+    ${line('체중 추세', wt.perWeek, wt.need)}
+    ${line('칼로리', ct.perWeek, ct.need)}
+    ${lowNote}
+    <details data-k="pdet"><summary class="muted">계산 근거 보기</summary><div class="pv" style="margin-top:8px">
+      ${wt.need ? '' : `체중 추세: 최근 ${wt.span}일 기록 ${wt.n}개의 직선 추세 → 4주 뒤 ${f1(s.cur + wt.perWeek * 4)}kg<br>`}
+      ${ct.need ? '' : `칼로리: 평균 섭취 ${comma(ct.avg)} − 유지 ${comma(ct.T)} = 하루 ${ct.deficit >= 0 ? '−' : '+'}${comma(Math.abs(ct.deficit))}kcal (${ct.n}일) → ×7 ÷ 7,700 → 4주 뒤 ${f1(s.cur + ct.perWeek * 4)}kg<br>`}
+      <span class="muted">7,700kcal ≈ 체중 1kg은 근사치예요. 감량이 진행될수록 실제 속도는 보통 느려져요.</span></div></details></div>`;
+
+  const chartCard = `<div class="card"><h3>체중 그래프</h3>${chart(s.d.weights, s.goal)}</div>`;
+  const report = `<button class="btn" data-act="report:${uid}">📋 주간 리포트 복사</button>
+    <p class="muted" style="text-align:center;margin:6px 0 0">복사해서 Claude한테 붙여 넣으면 주간 피드백을 받을 수 있어요</p>`;
+  return hero + today_ + pred + chartCard + report;
+}
+
+/* ---------- 주간 리포트 (텍스트) ---------- */
+function weeklyReport(uid) {
+  const s = summary(uid), d = s.d, end = today(), start = addDays(end, -6);
+  const inW = x => x.date >= start && x.date <= end;
+  const ws = d.weights.filter(inW), prev = d.weights.find(x => x.date < start);
+  const kd = kcalByDay(uid), kdays = Object.keys(kd).filter(k => k >= start && k <= end);
+  const avgK = kdays.length ? kdays.reduce((a, k) => a + kd[k], 0) / kdays.length : null;
+  const wdays = d.water.filter(inW);
+  const feels = {};
+  d.logs.filter(inW).forEach(l => (l.feels || []).forEach(f => (feels[f] = (feels[f] || 0) + 1)));
+  const wt = weightTrend(d.weights);
+  const waist = d.weights.filter(x => x.waist);
+  return [
+    `[콩이's 주간 리포트] ${s.p.name} · ${start} ~ ${end}`,
+    `목표: 시작 ${f1(s.start)}kg → 목표 ${f1(s.goal)}kg (현재 ${f1(s.cur)}kg, 진행 ${Math.round(s.pct)}%)`,
+    `체중 기록: ${ws.length ? [...ws].reverse().map(x => `${x.date.slice(5)} ${f1(+x.kg)}`).join(', ') : '없음'}`,
+    `주간 변화: ${ws.length && prev ? signed(+ws[0].kg - +prev.kg) + 'kg (지난주 마지막 기록 대비)' : '비교 불가'}`,
+    `4주 추세: ${wt.need ? wt.need : `주 ${signed(wt.perWeek)}kg`}`,
+    waist.length ? `허리둘레: ${waist[0].date.slice(5)} ${waist[0].waist}cm${waist[1] ? ` (이전 ${waist[1].waist}cm)` : ''}` : null,
+    `주사: ${d.shots.filter(inW).map(x => `${x.date.slice(5)} ${f1(+x.dose)}mg ${x.site}`).join(', ') || '이번 주 기록 없음'}`,
+    `섭취: ${avgK != null ? `평균 ${comma(avgK)}kcal (${kdays.length}일 기록)` : '기록 없음'}${tdeeOf(s.p) ? ` / 유지 ${comma(tdeeOf(s.p))}kcal` : ''}`,
+    `물: ${wdays.length ? `평균 ${f1(wdays.reduce((a, w) => a + +w.cups, 0) / wdays.length)}잔 (${wdays.length}일 기록)` : '기록 없음'}`,
+    `컨디션: ${Object.keys(feels).length ? Object.entries(feels).map(([k, v]) => `${k} ${v}회`).join(', ') : '기록 없음'}`,
+  ].filter(Boolean).join('\n');
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok;
+  }
 }
 
 function chart(weights, goal) {
@@ -390,15 +419,16 @@ function weightView(uid, mine) {
   const form = mine ? `<div class="card"><h3>체중 기록</h3><form data-form="weight">
     <div class="row">
       <input data-k="wd" name="date" type="date" value="${today()}" required>
-      <input data-k="wk" name="kg" type="number" step="0.1" inputmode="decimal" placeholder="kg" required>
+      <input data-k="wk" name="kg" type="number" step="0.1" inputmode="decimal" placeholder="체중 kg" required>
     </div>
+    <input data-k="ww" name="waist" type="number" step="0.5" inputmode="decimal" placeholder="허리둘레 cm (선택 · 주 1회면 충분)" style="margin-top:8px">
     <p class="muted" style="margin:8px 0 0">같은 날짜에 다시 저장하면 그 날 기록이 바뀌어요.</p>
     <button class="btn primary">저장</button></form></div>` : '';
   const list = w.length ? `<ul class="list">${w.map((x, i) => {
     const prev = w[i + 1];
     const dif = prev ? +x.kg - +prev.kg : null;
     return `<li><span class="d">${fmtDate(x.date)}</span>
-      <span class="m"><b>${f1(+x.kg)}</b> kg ${dif != null ? `<span class="s ${dif < 0 ? 'down' : dif > 0 ? 'up' : ''}">${signed(dif)}</span>` : ''}</span>
+      <span class="m"><b>${f1(+x.kg)}</b> kg ${dif != null ? `<span class="s ${dif < 0 ? 'down' : dif > 0 ? 'up' : ''}">${signed(dif)}</span>` : ''}${x.waist ? `<br><span class="s">허리 ${x.waist}cm</span>` : ''}</span>
       ${mine ? `<button class="x" data-act="del:weights:${x.id}" aria-label="삭제">×</button>` : ''}</li>`;
   }).join('')}</ul>` : '<p class="empty">아직 기록이 없어요</p>';
   return form + `<div class="card"><h3>기록 ${w.length}개</h3>${list}</div>`;
@@ -442,6 +472,15 @@ function allFoods() {
   const names = new Set(custom.map(f => f.name));
   return custom.concat(FOODS.filter(([n]) => !names.has(n)).map(([name, unit, kcal]) => ({ name, unit, kcal })));
 }
+function recentFoods() {
+  const seen = new Set(), out = [];
+  for (const l of dataOf(myUid()).logs) for (const x of (l.items || [])) {
+    if (seen.has(x.name)) continue; seen.add(x.name);
+    out.push({ name: x.name, per: Math.round(x.kcal / (x.qty || 1)) });
+    if (out.length >= 8) return out;
+  }
+  return out;
+}
 const findFood = name => allFoods().find(f => f.name === String(name || '').trim());
 
 function logView(uid, mine) {
@@ -452,9 +491,11 @@ function logView(uid, mine) {
   const form = mine ? `<div class="card"><h3>오늘 뭐 먹었어?</h3><form data-form="log">
     <div class="row">
       <input data-k="ld" name="date" type="date" value="${today()}" required>
-      <select data-k="lm" name="meal">${MEALS.map(m => `<option>${m}</option>`).join('')}</select>
+      <select data-k="lm" name="meal">${MEALS.map(m => `<option ${m === mealNow() ? 'selected' : ''}>${m}</option>`).join('')}</select>
     </div>
-    <label class="f">음식 (입력하면 목록이 떠요)</label>
+    ${recentFoods().length ? `<label class="f">최근 먹은 것 (누르면 바로 추가)</label>
+      <div class="chips">${recentFoods().map((x, i) => `<button type="button" class="qchip" data-act="quick:${i}">${esc(x.name)} <span>${comma(x.per)}</span></button>`).join('')}</div>` : ''}
+    <label class="f">음식 검색 (입력하면 목록이 떠요)</label>
     <input data-k="lfo" name="food" list="foodlist" placeholder="예: 공기밥, 닭가슴살" autocomplete="off">
     <datalist id="foodlist">${allFoods().map(f => `<option value="${esc(f.name)}">${esc(f.unit)} · ${f.kcal}kcal${f.custom ? ' (내 음식)' : ''}</option>`).join('')}</datalist>
     <div class="row" style="margin-top:8px">
@@ -541,12 +582,13 @@ const H = {
     toast('저장했어요');
   },
   async weight(fd, f) {
-    const date = fd.get('date'), kg = num(fd.get('kg'));
+    const date = fd.get('date'), kg = num(fd.get('kg')), waist = num(fd.get('waist'));
     if (!date || !okKg(kg)) return toast('체중을 확인해 주세요');
     f.reset(); fresh();
+    const data = { kg }; if (waist && waist > 30 && waist < 200) data.waist = waist;
     const ex = dataOf(myUid()).weights.find(w => w.date === date);
-    if (ex) await api.update(myUid(), 'weights', ex.id, { kg });
-    else await api.add(myUid(), 'weights', { date, kg });
+    if (ex) await api.update(myUid(), 'weights', ex.id, data);
+    else await api.add(myUid(), 'weights', { date, ...data });
     toast(`${fmtDate(date)} ${f1(kg)}kg 저장`);
   },
   async shot(fd, f) {
@@ -629,6 +671,13 @@ app.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const [act, a1, a2] = b.dataset.act.split(':');
   if (act === 'additem') { if (addPending(b.closest('form'))) { S.noKeepUntil = 0; render(); } return; }
+  if (act === 'quick') { const x = recentFoods()[+a1]; if (x) { S.draft.items.push({ name: x.name, qty: 1, kcal: x.per }); S.noKeepUntil = 0; render(); toast(`${x.name} 추가`); } return; }
+  if (act === 'water') {
+    const n = Math.max(0, waterOf(myUid(), today()) + +a1);
+    try { await api.set(myUid(), 'water', today(), { date: today(), cups: n }); } catch (er) { toast(errMsg(er)); }
+    return;
+  }
+  if (act === 'report') { const ok = await copyText(weeklyReport(a1)); toast(ok ? '주간 리포트를 복사했어요' : '복사가 안 됐어요'); return; }
   if (act === 'delitem') { S.draft.items.splice(+a1, 1); S.noKeepUntil = 0; render(); return; }
   if (act === 'tab') { S.tab = a1; fresh(50); render(); scrollTo(0, 0); }
   else if (act === 'view') { S.view = a1; if (S.tab === 'settings') S.tab = 'home'; fresh(50); render(); }
