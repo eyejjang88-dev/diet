@@ -2,7 +2,6 @@
 // Firebase(가계부와 같은 프로젝트) 이메일 로그인 + Firestore 실시간 공유
 // config.js가 없으면 이 기기에만 저장되는 "데모 모드"로 동작
 
-import { FOODS } from './foods.js';
 
 /* ---------- 도우미 ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -29,6 +28,41 @@ const ACTS = [[1.2, '거의 안 움직임 (사무직, 운동 X)'], [1.375, '가�
 const KCAL_PER_KG = 7700; // 체중 1kg ≈ 7,700kcal (흔히 쓰는 근사치)
 const comma = n => Math.round(n).toLocaleString('ko-KR');
 
+/* ---------- 식약처 공식 영양성분 DB (foods.json) ---------- */
+// [이름, 1인분 kcal, 기준(1인분 중량 또는 100g), 출처(가정식/외식/급식/업체명/식재료), 100g기준여부]
+const norm = t => String(t || '').toLowerCase().replace(/[\s_ㆍ·()]/g, '');
+let DB = null;
+fetch('foods.json').then(r => r.json()).then(a => {
+  DB = a.map(([name, kcal, unit, src, g]) => ({ name, kcal, unit, src, g: !!g, key: norm(name) }));
+  const r = document.getElementById('results'); if (r) r.innerHTML = resultsHtml();
+}).catch(() => { DB = []; });
+// 흔히 부르는 이름 → 공식 이름
+const ALIAS = {
+  '똥집': ['모래집', '모래주머니'], '닭똥집': ['닭모래집', '모래주머니'], '공기밥': ['쌀밥'], '흰밥': ['쌀밥'], '밥': ['쌀밥'],
+  '계란': ['달걀'], '닭가슴살': ['닭고기 가슴', '닭가슴살'], '소고기': ['쇠고기'], '오뎅': ['어묵'], '라떼': ['라테'],
+  '아아': ['아메리카노 아이스'], '뜨아': ['아메리카노 핫'], '치킨': ['닭튀김', '치킨'], '햄버거': ['버거'], '삼겹살': ['삼겹살'],
+  '짜장': ['자장'], '자장': ['짜장'], '돈가스': ['돈까스'], '돈까스': ['돈가스'],
+};
+function searchFoods(q) {
+  const qs = [q], exact = ALIAS[q.trim()] ? new Set(ALIAS[q.trim()]) : null;
+  for (const [k, alts] of Object.entries(ALIAS)) if (q.includes(k)) alts.forEach(a => qs.push(q.replace(k, a)));
+  const pool = allFoods(), hits = new Map();
+  for (const v of qs) {
+    const toks = v.split(/\s+/).map(norm).filter(Boolean), nv = norm(v);
+    if (!toks.length) continue;
+    for (const f of pool) {
+      const key = f.key || norm(f.name);
+      if (!toks.every(t => key.includes(t))) continue;
+      let sc = key === nv ? 0 : key.startsWith(nv) ? 10 : key.startsWith(toks[0]) ? 20 : 30;
+      if (f.custom) sc -= 5; else if (!['가정식', '외식', '급식', '식재료'].includes(f.src)) sc += 4;
+      sc += key.length / 100;
+      if (exact && exact.has(v)) sc -= 25; // "아아"처럼 별명을 그대로 친 경우 공식 이름 결과를 위로
+      if (!hits.has(f) || hits.get(f) > sc) hits.set(f, sc);
+    }
+  }
+  return [...hits.entries()].sort((a, b) => a[1] - b[1]).slice(0, 40).map(e => e[0]);
+}
+
 /* ---------- 데이터 계층 ---------- */
 // config.js: 가계부와 같은 파일 (export const firebaseConfig = {...})
 let cfg = null, demoWhy = '';
@@ -39,7 +73,7 @@ if (!cfg) cfg = window.FIREBASE_CONFIG || null;
 let api;
 try { api = cfg && cfg.apiKey ? await firebaseApi(cfg) : demoApi(); }
 catch (e) { console.error(e); demoWhy = 'Firebase 연결 실패: ' + (e?.message || e); api = demoApi(); }
-const APP_VER = 'v7';
+const APP_VER = 'v8';
 
 async function firebaseApi(cfg) {
   const B = 'https://www.gstatic.com/firebasejs/10.12.2/';
@@ -475,14 +509,14 @@ function allFoods() {
   const custom = [], seen = new Set();
   Object.keys(S.users).forEach(uid => dataOf(uid).foods.forEach(f => {
     if (seen.has(f.name)) return; seen.add(f.name);
-    custom.push({ id: f.id, uid, name: f.name, unit: f.unit || '', kcal: +f.kcal, custom: true });
+    custom.push({ id: f.id, uid, name: f.name, unit: f.unit || '', kcal: +f.kcal, custom: true, src: '직접 입력', key: norm(f.name) });
   }));
-  return custom.concat(FOODS.filter(([n]) => !seen.has(n)).map(([name, unit, kcal]) => ({ name, unit, kcal })));
+  return custom.concat(DB || []);
 }
 function recentFoods() {
   const seen = new Set(), out = [];
   for (const l of dataOf(myUid()).logs) {
-    const list = l.name ? [{ name: l.name, unit: l.unit, kcal: +l.per }] : (l.items || []).map(x => ({ name: x.name, unit: '', kcal: Math.round(x.kcal / (x.qty || 1)) }));
+    const list = l.name ? [{ name: l.name, unit: l.unit, kcal: +l.per, src: l.src || '', g: !!l.g }] : [];
     for (const x of list) {
       if (!x.name || seen.has(x.name)) continue; seen.add(x.name); out.push(x);
       if (out.length >= 8) return out;
@@ -490,19 +524,23 @@ function recentFoods() {
   }
   return out;
 }
+const amt = l => { const n = +l.servings || 1; if (l.g) { const m = String(l.unit || '100g').match(/([\d.]+)\s*(\D+)/); return m ? Math.round(+m[1] * n) + m[2] : fmtSrv(n); } return fmtSrv(n); };
 const fmtSrv = n => (Number.isInteger(n) ? n : n.toFixed(1)) + '인분';
 const dayLabel = d => { const n = diffDays(today(), d); const t = parse(d); return `${t.getMonth() + 1}월 ${t.getDate()}일 (${WD[t.getDay()]})` + (n === 0 ? ' · 오늘' : n === 1 ? ' · 어제' : ''); };
 
+const unitText = f => f.g ? `${esc(f.unit || '100g')}당` : f.unit ? `1인분 ${esc(f.unit)}` : '1인분';
 function resultsHtml() {
   const q = S.q.trim();
   let list, title;
-  if (!q) { list = recentFoods(); title = list.length ? '최근 먹은 것' : '자주 찾는 음식'; if (!list.length) list = allFoods().slice(0, 8); }
-  else { list = allFoods().filter(f => f.name.includes(q) || f.name.replace(/\s/g, '').includes(q.replace(/\s/g, ''))).slice(0, 30); title = `검색 결과 ${list.length}개`; }
+  if (!q) { list = recentFoods(); title = list.length ? '최근 먹은 것' : ''; }
+  else if (!DB) { list = []; title = '음식 데이터 불러오는 중…'; }
+  else { list = searchFoods(q); title = list.length ? `검색 결과 ${list.length >= 40 ? '40개 이상' : list.length + '개'}` : '검색 결과 없음'; }
   S.results = list;
+  if (!q && !list.length) return '<p class="muted" style="margin:12px 2px 0">음식 이름을 검색해 보세요. 식약처 공식 영양성분 데이터 2만여 개에서 찾아요.</p>';
   return `<div class="rtitle">${title}</div>` + list.map((f, i) => `<button type="button" class="ritem" data-act="addfood:${i}">
-      <span class="rn"><b>${esc(f.name)}${f.custom ? ' ⭐' : ''}</b><small>${!f.unit ? '1인분' : f.unit.startsWith('1인분') ? esc(f.unit) : '1인분 = ' + esc(f.unit)}</small></span>
+      <span class="rn"><b>${esc(f.name)}</b><small>${unitText(f)}${f.src ? ` · <span class="src">${esc(f.src)}</span>` : ''}</small></span>
       <span class="rk">${comma(f.kcal)}<small>kcal</small></span><span class="plus">+</span></button>`).join('')
-    + (q ? `<button type="button" class="ritem ghost" data-act="custom"><span class="rn"><b>“${esc(q)}” 직접 입력하기</b><small>목록에 없으면 칼로리만 넣으면 돼요</small></span><span class="plus">✎</span></button>` : '');
+    + (q ? `<button type="button" class="ritem ghost" data-act="custom"><span class="rn"><b>“${esc(q)}” 직접 입력하기</b><small>원하는 게 없으면 칼로리만 넣으면 돼요</small></span><span class="plus">✎</span></button>` : '');
 }
 
 function logView(uid, mine) {
@@ -541,8 +579,8 @@ function logView(uid, mine) {
   const meals = `<div class="card">${MEALS.map(m => {
     const list = byMeal(m), sum = list.reduce((a, l) => a + (+l.kcal || 0), 0);
     return `<div class="mealh"><b>${m}</b><span>${list.length ? comma(sum) + ' kcal' : ''}</span></div>` + (list.length ? list.map(l => l.name ? `
-      <div class="frow"><span class="fn"><b>${esc(l.name)}</b><small>1인분 ${comma(+l.per)}kcal</small></span>
-        ${mine ? `<span class="step"><button data-act="srv:${l.id}:-1">−</button><em>${fmtSrv(+l.servings || 1)}</em><button data-act="srv:${l.id}:1">+</button></span>` : ''}
+      <div class="frow"><span class="fn"><b>${esc(l.name)}</b><small>${unitText(l)} ${comma(+l.per)}kcal</small></span>
+        ${mine ? `<span class="step"><button data-act="srv:${l.id}:-1">−</button><em>${amt(l)}</em><button data-act="srv:${l.id}:1">+</button></span>` : `<span class="s">${amt(l)}</span>`}
         <span class="fk">${comma(+l.kcal)}</span>${mine ? `<button class="x" data-act="rm:${l.id}">×</button>` : ''}</div>` : `
       <div class="frow"><span class="fn"><b>${(l.items || []).map(x => esc(x.name)).join(', ') || esc(l.text || '기록')}</b><small>이전 방식 기록</small></span>
         <span class="fk">${l.kcal != null ? comma(+l.kcal) : ''}</span>${mine ? `<button class="x" data-act="rm:${l.id}">×</button>` : ''}</div>`).join('')
@@ -651,7 +689,7 @@ app.addEventListener('submit', async e => {
 // 음식 1인분 바로 기록
 async function addFood(f) {
   const date = S.logDate || today(), meal = S.meal || mealNow();
-  await api.add(myUid(), 'logs', { date, meal, name: f.name, unit: f.unit || '', per: f.kcal, servings: 1, kcal: f.kcal });
+  await api.add(myUid(), 'logs', { date, meal, name: f.name, unit: f.unit || '', src: f.src || '', g: !!f.g, per: f.kcal, servings: 1, kcal: f.kcal });
   toast(`${meal}에 ${f.name} 추가 · ${comma(f.kcal)}kcal`);
 }
 

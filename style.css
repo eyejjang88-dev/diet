@@ -179,3 +179,4 @@ details summary{cursor:pointer;font-size:13px;margin-top:10px}
 .fempty{color:#b0b8b2;font-size:14px;padding:4px 0 6px}
 .fchip{border:1px solid transparent;background:#eef1ed;border-radius:20px;padding:9px 13px;font-size:14px;color:#3d4842;font-family:inherit}
 .fchip.on{background:var(--acc2);color:var(--acc);border-color:var(--acc);font-weight:700}
+.src{color:#7a857e}
